@@ -154,4 +154,3 @@ parameters:
   value: sslmode=require
 - name: SENTRY_ENABLED
   value: "false"
-
