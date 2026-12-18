@@ -35,20 +35,14 @@ objects:
               cpu: ${CPU_REQUEST}
               memory: ${MEMORY_REQUEST}
           env:
-          - name: CCX_NOTIFICATION_WRITER__BROKER__ENABLED
-            value: 'false'
-          - name: CCX_NOTIFICATION_WRITER__LOGGING__LOGGING_TO_SENTRY_ENABLED
-            value: ${SENTRY_ENABLED}
+          - name: CCX_NOTIFICATION_WRITER_CONFIG_FILE
+            value: /data/config.toml
           - name: CCX_NOTIFICATION_WRITER__SENTRY__DSN
             valueFrom:
               secretKeyRef:
                 key: dsn
                 name: ccx-notification-db-cleaner-dsn
                 optional: true
-          - name: CCX_NOTIFICATION_WRITER__SENTRY__ENVIRONMENT
-            value: ${ENV_NAME}
-          - name: CCX_NOTIFICATION_WRITER__STORAGE__DB_DRIVER
-            value: postgres
           - name: CCX_NOTIFICATION_WRITER__STORAGE__PG_USERNAME
             valueFrom:
               secretKeyRef:
@@ -74,14 +68,13 @@ objects:
               secretKeyRef:
                 key: db.name
                 name: ${DATABASE_SERVICE_NAME}
-          - name: CCX_NOTIFICATION_WRITER__STORAGE__PG_PARAMS
-            value: ${PG_PARAMS}
-          - name: CCX_NOTIFICATION_WRITER__STORAGE__LOG_SQL_QUERIES
-            value: 'true'
-          - name: CCX_NOTIFICATION_WRITER__LOGGING__DEBUG
-            value: 'true'
-          - name: CCX_NOTIFICATION_WRITER__LOGGING__LEVEL
-            value: ''
+          volumeMounts:
+            - mountPath: /data
+              name: cleaner-config
+          volumes:
+            - name: cleaner-config
+              configMap:
+                name: ccx-notification-db-cleaner-config-map
           command:
             - /bin/sh
             - '-c'
@@ -90,6 +83,30 @@ objects:
               ./ccx-notification-writer --new-reports-cleanup --max-age '${NEW_REPORTS_MAX_AGE}' &&
               ./ccx-notification-writer --read-errors-cleanup --max-age '${NEW_REPORTS_MAX_AGE}'
 
+- kind: ConfigMap
+  apiVersion: v1
+  metadata:
+    name: ccx-notification-db-cleaner-config-map
+    labels:
+      app: ccx-notification-db-cleaner
+  data:
+    config.toml: |-
+      [broker]
+      enabled = false
+
+      [storage]
+      db_driver = "postgres"
+      pg_params = "${PG_PARAMS}"
+      log_sql_queries = true
+
+      [logging]
+      debug = true
+      log_level = ""
+      logging_to_sentry_enabled = ${SENTRY_ENABLED}
+
+      [sentry]
+      dsn = ""
+      environment = "${ENV_NAME}"
 
 parameters:
 # general params
@@ -137,3 +154,4 @@ parameters:
   value: sslmode=require
 - name: SENTRY_ENABLED
   value: "false"
+
