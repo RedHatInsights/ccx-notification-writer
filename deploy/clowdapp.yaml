@@ -35,6 +35,7 @@ objects:
       name: ccx-notification-writer-instance
     targetCPUUtilizationPercentage: 80
 
+
 - apiVersion: cloud.redhat.com/v1alpha1
   kind: ClowdApp
   metadata:
@@ -70,38 +71,20 @@ objects:
                   ./ccx-notification-writer --db-init;
                   ./ccx-notification-writer --migrate ${DB_MIGRATION_VERSION};
               env:
-              - name: CCX_NOTIFICATION_WRITER__BROKER__ADDRESSES
-                value: ${KAFKA_BOOTSTRAP_HOST}:${KAFKA_BOOTSTRAP_PORT}
-              - name: CCX_NOTIFICATION_WRITER__BROKER__TOPIC
-                value: ${INCOMING_TOPIC}
-              - name: CCX_NOTIFICATION_WRITER__BROKER__GROUP
-                value: ${GROUP_ID}
+              - name: CCX_NOTIFICATION_WRITER_CONFIG_FILE
+                value: /data/config.toml
+              # Override broker off for migration-only init
               - name: CCX_NOTIFICATION_WRITER__BROKER__ENABLED
                 value: 'false'
-              - name: CCX_NOTIFICATION_WRITER__STORAGE__DB_DRIVER
-                value: postgres
-              - name: CCX_NOTIFICATION_WRITER__STORAGE__PG_PARAMS
-                value: ${PG_PARAMS}
-              - name: CCX_NOTIFICATION_WRITER__STORAGE__LOG_SQL_QUERIES
-                value: 'true'
-              - name: CCX_NOTIFICATION_WRITER__LOGGING__DEBUG
-                value: 'true'
-              - name: CCX_NOTIFICATION_WRITER__LOGGING__LEVEL
-                value: ''
-              - name: CCX_NOTIFICATION_WRITER__LOGGING__LOGGING_TO_SENTRY_ENABLED
-                value: ${SENTRY_ENABLED}
               - name: CCX_NOTIFICATION_WRITER__SENTRY__DSN
                 valueFrom:
                   secretKeyRef:
                     key: dsn
                     name: ccx-notification-writer-dsn
                     optional: true
-              - name: CCX_NOTIFICATION_WRITER__SENTRY__ENVIRONMENT
-                value: ${ENV_NAME}
-              - name: CCX_NOTIFICATION_WRITER__METRICS__NAMESPACE
-                value: ${METRICS_NAMESPACE}
-              - name: CCX_NOTIFICATION_WRITER__METRICS__ADDRESS
-                value: :8080
+              volumeMounts:
+                - mountPath: /data
+                  name: writer-config
               resources:
                 limits:
                   cpu: ${CPU_LIMIT}
@@ -109,7 +92,6 @@ objects:
                 requests:
                   cpu: ${CPU_REQUEST}
                   memory: ${MEMORY_REQUEST}
-              # End of initContainer
           image: ${IMAGE}:${IMAGE_TAG}
           readinessProbe:
             httpGet:
@@ -126,7 +108,6 @@ objects:
             httpGet:
               path: /metrics
               port: 8080
-            # Wait for 10x10 seconds
             failureThreshold: 10
             periodSeconds: 10
           resources:
@@ -137,32 +118,8 @@ objects:
               cpu: ${CPU_REQUEST}
               memory: ${MEMORY_REQUEST}
           env:
-            - name: CCX_NOTIFICATION_WRITER__BROKER__ADDRESSES
-              value: ${KAFKA_BOOTSTRAP_HOST}:${KAFKA_BOOTSTRAP_PORT}
-            - name: CCX_NOTIFICATION_WRITER__BROKER__TOPIC
-              value: ${INCOMING_TOPIC}
-            - name: CCX_NOTIFICATION_WRITER__BROKER__GROUP
-              value: ${GROUP_ID}
-            - name: CCX_NOTIFICATION_WRITER__BROKER__ENABLED
-              value: 'true'
-            - name: CCX_NOTIFICATION_WRITER__STORAGE__DB_DRIVER
-              value: postgres
-            - name: CCX_NOTIFICATION_WRITER__STORAGE__PG_PARAMS
-              value: ${PG_PARAMS}
-            - name: CCX_NOTIFICATION_WRITER__STORAGE__LOG_SQL_QUERIES
-              value: 'true'
-            - name: CCX_NOTIFICATION_WRITER__LOGGING__DEBUG
-              value: 'true'
-            - name: CCX_NOTIFICATION_WRITER__LOGGING__LEVEL
-              value: ''
-            - name: CCX_NOTIFICATION_WRITER__METRICS__NAMESPACE
-              value: ${METRICS_NAMESPACE}
-            - name: CCX_NOTIFICATION_WRITER__METRICS__ADDRESS
-              value: :8080
-            - name: CCX_NOTIFICATION_WRITER__LOGGING__LOGGING_TO_CLOUD_WATCH_ENABLED
-              value: ${LOGGING_TO_CLOUD_WATCH_ENABLED}
-            - name: CCX_NOTIFICATION_WRITER__CLOUDWATCH__DEBUG
-              value: ${CLOUDWATCH_DEBUG}
+            - name: CCX_NOTIFICATION_WRITER_CONFIG_FILE
+              value: /data/config.toml
             - name: CCX_NOTIFICATION_WRITER__CLOUDWATCH__AWS_REGION
               valueFrom:
                 secretKeyRef:
@@ -187,20 +144,19 @@ objects:
                   name: cloudwatch
                   key: aws_secret_access_key
                   optional: true
-            - name: CCX_NOTIFICATION_WRITER__TRACKER__TOPIC
-              value: ${PAYLOAD_TRACKER_TOPIC}
-            - name: CCX_NOTIFICATION_WRITER__TRACKER__SERVICE_NAME
-              value: ${PAYLOAD_TRACKER_SERVICE_NAME}
-            - name: CCX_NOTIFICATION_WRITER__LOGGING__LOGGING_TO_SENTRY_ENABLED
-              value: ${SENTRY_ENABLED}
             - name: CCX_NOTIFICATION_WRITER__SENTRY__DSN
               valueFrom:
                 secretKeyRef:
                   key: dsn
                   name: ccx-notification-writer-dsn
                   optional: true
-            - name: CCX_NOTIFICATION_WRITER__SENTRY__ENVIRONMENT
-              value: ${ENV_NAME}
+          volumeMounts:
+            - mountPath: /data
+              name: writer-config
+          volumes:
+            - name: writer-config
+              configMap:
+                name: ccx-notification-writer-config-map
 
     database:
       # the DB name should match to app-interface DB name without specifying environment
@@ -210,6 +166,51 @@ objects:
       - topicName: ${INCOMING_TOPIC}
         partitions: 1
         replicas: 3
+
+
+- kind: ConfigMap
+  apiVersion: v1
+  metadata:
+    name: ccx-notification-writer-config-map
+    labels:
+      app: ccx-notification-writer
+  data:
+    config.toml: |-
+      [broker]
+      addresses = "${KAFKA_BOOTSTRAP_HOST}:${KAFKA_BOOTSTRAP_PORT}"
+      topic = "${INCOMING_TOPIC}"
+      group = "${GROUP_ID}"
+      enabled = true
+
+      [storage]
+      db_driver = "postgres"
+      pg_params = "${PG_PARAMS}"
+      log_sql_queries = true
+
+      [logging]
+      debug = true
+      log_level = ""
+      logging_to_cloud_watch_enabled = ${LOGGING_TO_CLOUD_WATCH_ENABLED}
+      logging_to_sentry_enabled = ${SENTRY_ENABLED}
+
+      [sentry]
+      dsn = ""
+      environment = "${ENV_NAME}"
+
+      [cloudwatch]
+      debug = ${CLOUDWATCH_DEBUG}
+      aws_region = ""
+      log_group = ""
+      aws_access_id = ""
+      aws_secret_key = ""
+
+      [metrics]
+      namespace = "${METRICS_NAMESPACE}"
+      address = ":8080"
+
+      [tracker]
+      topic = "${PAYLOAD_TRACKER_TOPIC}"
+      service_name = "${PAYLOAD_TRACKER_SERVICE_NAME}"
 
 # Expose Prometheus metrix
 - kind: Service
